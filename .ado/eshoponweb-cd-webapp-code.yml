@@ -10,34 +10,11 @@ resources:
         include:
         - main
 
-# These values are configuration, not credentials. Keep service connection
-# credentials in Azure DevOps service connections and authorize each pipeline
-# to use only its environment-specific connection.
-variables:
-  location: 'centralus'
-
-  devServiceConnection: 'sc-eshoponweb-dev'
-  devSubscriptionId: '3fa288ff-ec80-4f44-9e7b-506948739c82'
-  devResourceGroup: 'eshoponwebrg-dev'
-  devWebAppName: 'eshoponweb-dev'
-  devLocation: 'westus3'
-  devUrl: 'https://eshoponweb-dev.azurewebsites.net'
-
-  testServiceConnection: 'sc-eshoponweb-test'
-  testSubscriptionId: '3fa288ff-ec80-4f44-9e7b-506948739c82'
-  testResourceGroup: 'eshoponwebrg-test'
-  testWebAppName: 'eshoponweb-test'
-  testUrl: 'https://eshoponweb-test.azurewebsites.net'
-
-  prodServiceConnection: 'sc-eshoponweb-prod'
-  prodSubscriptionId: '3fa288ff-ec80-4f44-9e7b-506948739c82'
-  prodResourceGroup: 'eshoponwebrg-prod'
-  prodWebAppName: 'eshoponweb-prod'
-  prodUrl: 'https://eshoponweb-prod.azurewebsites.net'
-
 stages:
 - stage: Dev
   displayName: Deploy to Dev
+  variables:
+  - group: eshoponweb-dev-config
   jobs:
   - deployment: DeployDev
     displayName: Deploy Dev Web App
@@ -58,32 +35,32 @@ stages:
             displayName: Create Dev Web App
             inputs:
               deploymentScope: 'Resource Group'
-              azureResourceManagerConnection: '$(devServiceConnection)'
-              subscriptionId: '$(devSubscriptionId)'
+              azureResourceManagerConnection: 'sc-eshoponweb-dev'
+              subscriptionId: '$(subscriptionId)'
               action: 'Create Or Update Resource Group'
-              resourceGroupName: '$(devResourceGroup)'
-              location: '$(devLocation)'
+              resourceGroupName: '$(resourceGroup)'
+              location: '$(location)'
               templateLocation: 'Linked artifact'
               csmFile: '$(Pipeline.Workspace)/eshoponweb-ci/Bicep/webapp.bicep'
-              overrideParameters: '-webAppName $(devWebAppName) -location $(devLocation)'
+              overrideParameters: '-webAppName $(webAppName) -location $(location)'
               deploymentMode: 'Incremental'
 
           - task: AzureRmWebAppDeployment@4
             displayName: Deploy the CI artifact to Dev
             inputs:
               ConnectionType: 'AzureRM'
-              azureSubscription: '$(devServiceConnection)'
+              azureSubscription: 'sc-eshoponweb-dev'
               appType: 'webAppLinux'
-              WebAppName: '$(devWebAppName)'
+              WebAppName: '$(webAppName)'
               packageForLinux: '$(Pipeline.Workspace)/eshoponweb-ci/Website/Web.zip'
-              appSettings: '-ASPNETCORE_ENVIRONMENT Development'
+              appSettings: '-ASPNETCORE_ENVIRONMENT $(aspnetEnvironment)'
 
           - task: PowerShell@2
             displayName: Verify Dev Web App and record response
             inputs:
               targetType: inline
               script: |
-                $uri = '$(devUrl)'
+                $uri = '$(webAppUrl)'
                 $lastFailure = 'No response received.'
                 for ($attempt = 1; $attempt -le 12; $attempt++) {
                   try {
@@ -104,6 +81,8 @@ stages:
 - stage: Test
   displayName: Deploy to Test
   dependsOn: Dev
+  variables:
+  - group: eshoponweb-test-config
   jobs:
   - deployment: DeployTest
     displayName: Deploy Test Web App
@@ -124,32 +103,32 @@ stages:
             displayName: Create Test Web App
             inputs:
               deploymentScope: 'Resource Group'
-              azureResourceManagerConnection: '$(testServiceConnection)'
-              subscriptionId: '$(testSubscriptionId)'
+              azureResourceManagerConnection: 'sc-eshoponweb-test'
+              subscriptionId: '$(subscriptionId)'
               action: 'Create Or Update Resource Group'
-              resourceGroupName: '$(testResourceGroup)'
+              resourceGroupName: '$(resourceGroup)'
               location: '$(location)'
               templateLocation: 'Linked artifact'
               csmFile: '$(Pipeline.Workspace)/eshoponweb-ci/Bicep/webapp.bicep'
-              overrideParameters: '-webAppName $(testWebAppName) -location $(location)'
+              overrideParameters: '-webAppName $(webAppName) -location $(location)'
               deploymentMode: 'Incremental'
 
           - task: AzureRmWebAppDeployment@4
             displayName: Deploy the CI artifact to Test
             inputs:
               ConnectionType: 'AzureRM'
-              azureSubscription: '$(testServiceConnection)'
+              azureSubscription: 'sc-eshoponweb-test'
               appType: 'webAppLinux'
-              WebAppName: '$(testWebAppName)'
+              WebAppName: '$(webAppName)'
               packageForLinux: '$(Pipeline.Workspace)/eshoponweb-ci/Website/Web.zip'
-              appSettings: '-ASPNETCORE_ENVIRONMENT Test'
+              appSettings: '-ASPNETCORE_ENVIRONMENT $(aspnetEnvironment)'
 
           - task: PowerShell@2
             displayName: Verify Test Web App and record response
             inputs:
               targetType: inline
               script: |
-                $uri = '$(testUrl)'
+                $uri = '$(webAppUrl)'
                 $lastFailure = 'No response received.'
                 for ($attempt = 1; $attempt -le 12; $attempt++) {
                   try {
@@ -171,6 +150,8 @@ stages:
   displayName: Deploy to Prod
   dependsOn: Test
   condition: and(succeeded(), eq(variables['resources.pipeline.eshoponweb-ci.sourceBranch'], 'refs/heads/main'))
+  variables:
+  - group: eshoponweb-prod-config
   jobs:
   - deployment: DeployProd
     displayName: Deploy Prod Web App
@@ -191,32 +172,32 @@ stages:
             displayName: Create Prod Web App
             inputs:
               deploymentScope: 'Resource Group'
-              azureResourceManagerConnection: '$(prodServiceConnection)'
-              subscriptionId: '$(prodSubscriptionId)'
+              azureResourceManagerConnection: 'sc-eshoponweb-prod'
+              subscriptionId: '$(subscriptionId)'
               action: 'Create Or Update Resource Group'
-              resourceGroupName: '$(prodResourceGroup)'
+              resourceGroupName: '$(resourceGroup)'
               location: '$(location)'
               templateLocation: 'Linked artifact'
               csmFile: '$(Pipeline.Workspace)/eshoponweb-ci/Bicep/webapp.bicep'
-              overrideParameters: '-webAppName $(prodWebAppName) -location $(location)'
+              overrideParameters: '-webAppName $(webAppName) -location $(location)'
               deploymentMode: 'Incremental'
 
           - task: AzureRmWebAppDeployment@4
             displayName: Deploy the CI artifact to Prod
             inputs:
               ConnectionType: 'AzureRM'
-              azureSubscription: '$(prodServiceConnection)'
+              azureSubscription: 'sc-eshoponweb-prod'
               appType: 'webAppLinux'
-              WebAppName: '$(prodWebAppName)'
+              WebAppName: '$(webAppName)'
               packageForLinux: '$(Pipeline.Workspace)/eshoponweb-ci/Website/Web.zip'
-              appSettings: '-ASPNETCORE_ENVIRONMENT Production'
+              appSettings: '-ASPNETCORE_ENVIRONMENT $(aspnetEnvironment)'
 
           - task: PowerShell@2
             displayName: Verify Prod Web App and record response
             inputs:
               targetType: inline
               script: |
-                $uri = '$(prodUrl)'
+                $uri = '$(webAppUrl)'
                 $lastFailure = 'No response received.'
                 for ($attempt = 1; $attempt -le 12; $attempt++) {
                   try {
