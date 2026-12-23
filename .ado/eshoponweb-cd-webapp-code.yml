@@ -31,8 +31,47 @@ stages:
           - download: eshoponweb-ci
             artifact: Bicep
 
+          - task: AzureCLI@2
+            displayName: Check Dev Web App and deployment target
+            inputs:
+              azureSubscription: 'sc-eshoponweb-dev'
+              scriptType: pscore
+              scriptLocation: inlineScript
+              inlineScript: |
+                if ($env:WEB_APP_NAME -notmatch '^[A-Za-z0-9-]+$') {
+                  throw 'Dev webAppName must contain only letters, numbers, and hyphens.'
+                }
+                $connectedSubscription = az account show --query id --output tsv
+                if ($LASTEXITCODE -ne 0) {
+                  throw 'Could not read the subscription for sc-eshoponweb-dev.'
+                }
+                Write-Host "Dev service-connection subscription: $connectedSubscription"
+                Write-Host "Dev configured subscription: $env:SUBSCRIPTION_ID"
+                Write-Host "Dev target resource group: $env:RESOURCE_GROUP"
+                Write-Host "Dev target Web App: $env:WEB_APP_NAME"
+                if (-not [string]::Equals($connectedSubscription, $env:SUBSCRIPTION_ID, [System.StringComparison]::OrdinalIgnoreCase)) {
+                  throw 'Dev subscriptionId does not match the subscription configured in sc-eshoponweb-dev.'
+                }
+                $existingWebApp = az webapp list --resource-group "$env:RESOURCE_GROUP" --query "[?name=='$($env:WEB_APP_NAME)'].name | [0]" --output tsv
+                if ($LASTEXITCODE -ne 0) {
+                  throw "Could not list Web Apps in the configured Dev resource group '$env:RESOURCE_GROUP'."
+                }
+                if ([string]::Equals([string]$existingWebApp, $env:WEB_APP_NAME, [System.StringComparison]::OrdinalIgnoreCase)) {
+                  Write-Host "Existing Dev Web App '$env:WEB_APP_NAME' is in the configured resource group; Bicep provisioning will be skipped and the CI package will update it."
+                  Write-Host '##vso[task.setvariable variable=webAppExists]true'
+                } else {
+                  Write-Host "Dev Web App '$env:WEB_APP_NAME' is not in the configured resource group; Bicep will create it."
+                  Write-Host "If Bicep reports that the website name already exists, it is claimed outside this subscription/resource-group target. Align the Dev variable group and service-connection scope with the intended app, or choose a unique webAppName."
+                  Write-Host '##vso[task.setvariable variable=webAppExists]false'
+                }
+            env:
+              SUBSCRIPTION_ID: $(subscriptionId)
+              RESOURCE_GROUP: $(resourceGroup)
+              WEB_APP_NAME: $(webAppName)
+
           - task: AzureResourceManagerTemplateDeployment@3
-            displayName: Create Dev Web App
+            displayName: Create Dev Web App if missing
+            condition: eq(variables['webAppExists'], 'false')
             inputs:
               deploymentScope: 'Resource Group'
               azureResourceManagerConnection: 'sc-eshoponweb-dev'
@@ -99,8 +138,47 @@ stages:
           - download: eshoponweb-ci
             artifact: Bicep
 
+          - task: AzureCLI@2
+            displayName: Check Test Web App and deployment target
+            inputs:
+              azureSubscription: 'sc-eshoponweb-test'
+              scriptType: pscore
+              scriptLocation: inlineScript
+              inlineScript: |
+                if ($env:WEB_APP_NAME -notmatch '^[A-Za-z0-9-]+$') {
+                  throw 'Test webAppName must contain only letters, numbers, and hyphens.'
+                }
+                $connectedSubscription = az account show --query id --output tsv
+                if ($LASTEXITCODE -ne 0) {
+                  throw 'Could not read the subscription for sc-eshoponweb-test.'
+                }
+                Write-Host "Test service-connection subscription: $connectedSubscription"
+                Write-Host "Test configured subscription: $env:SUBSCRIPTION_ID"
+                Write-Host "Test target resource group: $env:RESOURCE_GROUP"
+                Write-Host "Test target Web App: $env:WEB_APP_NAME"
+                if (-not [string]::Equals($connectedSubscription, $env:SUBSCRIPTION_ID, [System.StringComparison]::OrdinalIgnoreCase)) {
+                  throw 'Test subscriptionId does not match the subscription configured in sc-eshoponweb-test.'
+                }
+                $existingWebApp = az webapp list --resource-group "$env:RESOURCE_GROUP" --query "[?name=='$($env:WEB_APP_NAME)'].name | [0]" --output tsv
+                if ($LASTEXITCODE -ne 0) {
+                  throw "Could not list Web Apps in the configured Test resource group '$env:RESOURCE_GROUP'."
+                }
+                if ([string]::Equals([string]$existingWebApp, $env:WEB_APP_NAME, [System.StringComparison]::OrdinalIgnoreCase)) {
+                  Write-Host "Existing Test Web App '$env:WEB_APP_NAME' is in the configured resource group; Bicep provisioning will be skipped and the CI package will update it."
+                  Write-Host '##vso[task.setvariable variable=webAppExists]true'
+                } else {
+                  Write-Host "Test Web App '$env:WEB_APP_NAME' is not in the configured resource group; Bicep will create it."
+                  Write-Host "If Bicep reports that the website name already exists, it is claimed outside this subscription/resource-group target. Align the Test variable group and service-connection scope with the intended app, or choose a unique webAppName."
+                  Write-Host '##vso[task.setvariable variable=webAppExists]false'
+                }
+            env:
+              SUBSCRIPTION_ID: $(subscriptionId)
+              RESOURCE_GROUP: $(resourceGroup)
+              WEB_APP_NAME: $(webAppName)
+
           - task: AzureResourceManagerTemplateDeployment@3
-            displayName: Create Test Web App
+            displayName: Create Test Web App if missing
+            condition: eq(variables['webAppExists'], 'false')
             inputs:
               deploymentScope: 'Resource Group'
               azureResourceManagerConnection: 'sc-eshoponweb-test'
@@ -168,8 +246,47 @@ stages:
           - download: eshoponweb-ci
             artifact: Bicep
 
+          - task: AzureCLI@2
+            displayName: Check Prod Web App and deployment target
+            inputs:
+              azureSubscription: 'sc-eshoponweb-prod'
+              scriptType: pscore
+              scriptLocation: inlineScript
+              inlineScript: |
+                if ($env:WEB_APP_NAME -notmatch '^[A-Za-z0-9-]+$') {
+                  throw 'Prod webAppName must contain only letters, numbers, and hyphens.'
+                }
+                $connectedSubscription = az account show --query id --output tsv
+                if ($LASTEXITCODE -ne 0) {
+                  throw 'Could not read the subscription for sc-eshoponweb-prod.'
+                }
+                Write-Host "Prod service-connection subscription: $connectedSubscription"
+                Write-Host "Prod configured subscription: $env:SUBSCRIPTION_ID"
+                Write-Host "Prod target resource group: $env:RESOURCE_GROUP"
+                Write-Host "Prod target Web App: $env:WEB_APP_NAME"
+                if (-not [string]::Equals($connectedSubscription, $env:SUBSCRIPTION_ID, [System.StringComparison]::OrdinalIgnoreCase)) {
+                  throw 'Prod subscriptionId does not match the subscription configured in sc-eshoponweb-prod.'
+                }
+                $existingWebApp = az webapp list --resource-group "$env:RESOURCE_GROUP" --query "[?name=='$($env:WEB_APP_NAME)'].name | [0]" --output tsv
+                if ($LASTEXITCODE -ne 0) {
+                  throw "Could not list Web Apps in the configured Prod resource group '$env:RESOURCE_GROUP'."
+                }
+                if ([string]::Equals([string]$existingWebApp, $env:WEB_APP_NAME, [System.StringComparison]::OrdinalIgnoreCase)) {
+                  Write-Host "Existing Prod Web App '$env:WEB_APP_NAME' is in the configured resource group; Bicep provisioning will be skipped and the CI package will update it."
+                  Write-Host '##vso[task.setvariable variable=webAppExists]true'
+                } else {
+                  Write-Host "Prod Web App '$env:WEB_APP_NAME' is not in the configured resource group; Bicep will create it."
+                  Write-Host "If Bicep reports that the website name already exists, it is claimed outside this subscription/resource-group target. Align the Prod variable group and service-connection scope with the intended app, or choose a unique webAppName."
+                  Write-Host '##vso[task.setvariable variable=webAppExists]false'
+                }
+            env:
+              SUBSCRIPTION_ID: $(subscriptionId)
+              RESOURCE_GROUP: $(resourceGroup)
+              WEB_APP_NAME: $(webAppName)
+
           - task: AzureResourceManagerTemplateDeployment@3
-            displayName: Create Prod Web App
+            displayName: Create Prod Web App if missing
+            condition: eq(variables['webAppExists'], 'false')
             inputs:
               deploymentScope: 'Resource Group'
               azureResourceManagerConnection: 'sc-eshoponweb-prod'
