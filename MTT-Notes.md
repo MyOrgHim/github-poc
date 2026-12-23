@@ -15,6 +15,8 @@ The active code-based Web App pipeline definitions are:
 - `.ado/eshoponweb-ci-pr.yml` is a dedicated restore/build/test validation pipeline with no deployment or artifact publishing. For this Azure Repos project, attach it as a **required Build validation** policy to `main`; Azure Repos does not support YAML `pr:` triggers.
 - `.ado/eshoponweb-cd-webapp-code.yml` consumes the CI pipeline's `Website` and `Bicep` artifacts, deploys to Dev → Test → Prod, and verifies each deployed home page. It does not rebuild the application for any environment.
 
+
+## change to check build pipeline
 ## Azure DevOps configuration required outside YAML
 
 These settings are repository/project protections and cannot be enforced by committed pipeline YAML:
