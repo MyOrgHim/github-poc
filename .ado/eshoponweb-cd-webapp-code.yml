@@ -92,7 +92,7 @@ stages:
               appType: 'webAppLinux'
               WebAppName: '$(webAppName)'
               packageForLinux: '$(Pipeline.Workspace)/eshoponweb-ci/Website/Web.zip'
-              appSettings: '-ASPNETCORE_ENVIRONMENT $(aspnetEnvironment)'
+              appSettings: '-ASPNETCORE_ENVIRONMENT $(aspnetEnvironment) -UseOnlyInMemoryDatabase true'
 
           - task: PowerShell@2
             displayName: Verify Dev Web App and record response
@@ -199,7 +199,7 @@ stages:
               appType: 'webAppLinux'
               WebAppName: '$(webAppName)'
               packageForLinux: '$(Pipeline.Workspace)/eshoponweb-ci/Website/Web.zip'
-              appSettings: '-ASPNETCORE_ENVIRONMENT $(aspnetEnvironment)'
+              appSettings: '-ASPNETCORE_ENVIRONMENT $(aspnetEnvironment) -UseOnlyInMemoryDatabase true'
 
           - task: PowerShell@2
             displayName: Verify Test Web App and record response
@@ -307,7 +307,7 @@ stages:
               appType: 'webAppLinux'
               WebAppName: '$(webAppName)'
               packageForLinux: '$(Pipeline.Workspace)/eshoponweb-ci/Website/Web.zip'
-              appSettings: '-ASPNETCORE_ENVIRONMENT $(aspnetEnvironment)'
+              appSettings: '-ASPNETCORE_ENVIRONMENT $(aspnetEnvironment) -UseOnlyInMemoryDatabase true'
 
           - task: PowerShell@2
             displayName: Verify Prod Web App and record response

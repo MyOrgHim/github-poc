@@ -14,6 +14,7 @@ The active code-based Web App pipeline definitions are:
 - `.ado/eshoponweb-ci.yml` restores, builds, and tests the solution on pushes to `main` and `feature/*`. It publishes the Web App ZIP and Bicep template as pipeline artifacts.
 - `.ado/eshoponweb-ci-pr.yml` is a dedicated restore/build/test validation pipeline with no deployment or artifact publishing. For this Azure Repos project, attach it as a **required Build validation** policy to `main`; Azure Repos does not support YAML `pr:` triggers.
 - `.ado/eshoponweb-cd-webapp-code.yml` consumes the CI pipeline's `Website` and `Bicep` artifacts, deploys to Dev → Test → Prod, and verifies each deployed home page. It does not rebuild the application for any environment.
+- The code deployment sets `UseOnlyInMemoryDatabase=true` in every Web App. The application honors this setting even when `ASPNETCORE_ENVIRONMENT` is `Test`, `Staging`, or `Production`, avoiding a Key Vault/SQL dependency for this in-memory POC while retaining non-development middleware.
 - Before provisioning, each stage checks the service connection's subscription and whether the Web App exists in that environment's configured resource group. If present, Bicep is skipped and the CI package updates the app; if absent, Bicep creates it. A name already claimed outside the configured target is logged with guidance to align the variable group/service-connection scope or choose a unique name. The check is scoped to the target resource group and does not require subscription-wide read access.
 
 

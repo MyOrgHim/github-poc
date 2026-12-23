@@ -27,9 +27,10 @@ builder.Logging.AddConsole();
 
 builder.Configuration.AddEnvironmentVariables();
 
-if (builder.Environment.IsDevelopment() || builder.Environment.EnvironmentName == "Docker")
+var useOnlyInMemoryDatabase = builder.Configuration.GetValue<bool>("UseOnlyInMemoryDatabase");
+if (useOnlyInMemoryDatabase || builder.Environment.IsDevelopment() || builder.Environment.EnvironmentName == "Docker")
 {
-    // Configure SQL Server (local)
+    // Use the configured local or in-memory database.
     Microsoft.eShopWeb.Infrastructure.Dependencies.ConfigureServices(builder.Configuration, builder.Services);
 }
 else
