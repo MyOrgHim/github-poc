@@ -1,52 +1,82 @@
-#NAME THE PIPELINE SAME AS FILE (WITHOUT ".yml")
+# PR validation for Azure Repos is configured as a required build-validation
+# branch policy; Azure Repos does not support YAML pr triggers.
 trigger:
   branches:
     include:
     - main
+    - feature/*
 
 stages:
-- stage: Build
-  displayName: Build .Net Core Solution
+- stage: BuildAndTest
+  displayName: Build and test solution
   jobs:
-  - job: Build
+  - job: BuildAndTest
+    displayName: Restore, build, and test
     pool:
       vmImage: ubuntu-latest
     steps:
+    - task: UseDotNet@2
+      displayName: Install .NET SDK
+      inputs:
+        packageType: sdk
+        version: 8.0.x
+
     - task: DotNetCoreCLI@2
       displayName: Restore
       inputs:
         command: 'restore'
-        projects: '**/*.sln'
+        projects: 'eShopOnWeb.sln'
         feedsToUse: 'select'
 
     - task: DotNetCoreCLI@2
-      displayName: Build
+      displayName: Build solution
       inputs:
         command: 'build'
-        projects: '**/*.sln'
+        projects: 'eShopOnWeb.sln'
+        arguments: '--configuration Release --no-restore'
     
     - task: DotNetCoreCLI@2
-      displayName: Test
+      displayName: Run all solution tests
       inputs:
         command: 'test'
-        projects: 'tests/UnitTests/*.csproj'
+        projects: 'eShopOnWeb.sln'
+        arguments: '--configuration Release --no-build --no-restore'
     
     - task: DotNetCoreCLI@2
-      displayName: Publish
+      displayName: Publish Web application
       inputs:
         command: 'publish'
-        publishWebProjects: true
-        arguments: '-o $(Build.ArtifactStagingDirectory)'
+        publishWebProjects: false
+        projects: 'src/Web/Web.csproj'
+        arguments: '--configuration Release --no-build --no-restore --output $(Build.ArtifactStagingDirectory)/web-publish'
+        zipAfterPublish: false
+        modifyOutputPath: false
+
+    - task: PowerShell@2
+      displayName: Prepare artifact folder
+      inputs:
+        targetType: inline
+        script: |
+          New-Item -ItemType Directory -Force -Path '$(Build.ArtifactStagingDirectory)/Website' | Out-Null
+
+    - task: ArchiveFiles@2
+      displayName: Package Web application
+      inputs:
+        rootFolderOrFile: '$(Build.ArtifactStagingDirectory)/web-publish'
+        includeRootFolder: false
+        archiveType: zip
+        archiveFile: '$(Build.ArtifactStagingDirectory)/Website/Web.zip'
+        replaceExistingArchive: true
     
     - task: PublishPipelineArtifact@1
-      displayName: Publish Artifacts ADO - Website
+      displayName: Publish deployable Web artifact
       inputs:
-        targetPath: '$(Build.ArtifactStagingDirectory)'
+        targetPath: '$(Build.ArtifactStagingDirectory)/Website'
         artifact: 'Website'
         publishLocation: 'pipeline'
 
     - task: PublishPipelineArtifact@1
-      displayName: Publish Artifacts ADO - Bicep
+      displayName: Publish Web App infrastructure artifact
       inputs:
         targetPath: '$(Build.SourcesDirectory)/infra/webapp.bicep'
         artifact: 'Bicep'

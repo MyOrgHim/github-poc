@@ -10,7 +10,9 @@ resources:
         include:
         - main
 
-# Change these values for your Azure subscription and resources.
+# These values are configuration, not credentials. Keep service connection
+# credentials in Azure DevOps service connections and authorize each pipeline
+# to use only its environment-specific connection.
 variables:
   location: 'centralus'
 
@@ -19,119 +21,215 @@ variables:
   devResourceGroup: 'eshoponwebrg-dev'
   devWebAppName: 'eshoponweb-dev'
   devLocation: 'westus3'
+  devUrl: 'https://eshoponweb-dev.azurewebsites.net'
 
   testServiceConnection: 'sc-eshoponweb-test'
   testSubscriptionId: '3fa288ff-ec80-4f44-9e7b-506948739c82'
   testResourceGroup: 'eshoponwebrg-test'
   testWebAppName: 'eshoponweb-test'
+  testUrl: 'https://eshoponweb-test.azurewebsites.net'
 
   prodServiceConnection: 'sc-eshoponweb-prod'
   prodSubscriptionId: '3fa288ff-ec80-4f44-9e7b-506948739c82'
   prodResourceGroup: 'eshoponwebrg-prod'
   prodWebAppName: 'eshoponweb-prod'
+  prodUrl: 'https://eshoponweb-prod.azurewebsites.net'
 
-# Replace "uniqueid" with the same globally unique lowercase suffix in each Web App name.
 stages:
 - stage: Dev
   displayName: Deploy to Dev
   jobs:
-  - job: DeployDev
+  - deployment: DeployDev
     displayName: Deploy Dev Web App
+    environment: eshoponweb-dev
     pool:
       vmImage: windows-latest
-    steps:
-    - download: eshoponweb-ci
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - download: none
+          - download: eshoponweb-ci
+            artifact: Website
+          - download: eshoponweb-ci
+            artifact: Bicep
 
-    - task: AzureResourceManagerTemplateDeployment@3
-      displayName: Create Dev Web App
-      inputs:
-        deploymentScope: 'Resource Group'
-        azureResourceManagerConnection: '$(devServiceConnection)'
-        subscriptionId: '$(devSubscriptionId)'
-        action: 'Create Or Update Resource Group'
-        resourceGroupName: '$(devResourceGroup)'
-        location: '$(devLocation)'
-        templateLocation: 'Linked artifact'
-        csmFile: '$(Pipeline.Workspace)/eshoponweb-ci/Bicep/webapp.bicep'
-        overrideParameters: '-webAppName $(devWebAppName) -location $(devLocation)'
-        deploymentMode: 'Incremental'
+          - task: AzureResourceManagerTemplateDeployment@3
+            displayName: Create Dev Web App
+            inputs:
+              deploymentScope: 'Resource Group'
+              azureResourceManagerConnection: '$(devServiceConnection)'
+              subscriptionId: '$(devSubscriptionId)'
+              action: 'Create Or Update Resource Group'
+              resourceGroupName: '$(devResourceGroup)'
+              location: '$(devLocation)'
+              templateLocation: 'Linked artifact'
+              csmFile: '$(Pipeline.Workspace)/eshoponweb-ci/Bicep/webapp.bicep'
+              overrideParameters: '-webAppName $(devWebAppName) -location $(devLocation)'
+              deploymentMode: 'Incremental'
 
-    - task: AzureRmWebAppDeployment@4
-      displayName: Publish Website to Dev
-      inputs:
-        ConnectionType: 'AzureRM'
-        azureSubscription: '$(devServiceConnection)'
-        appType: 'webAppLinux'
-        WebAppName: '$(devWebAppName)'
-        packageForLinux: '$(Pipeline.Workspace)/eshoponweb-ci/Website/Web.zip'
-        appSettings: '-ASPNETCORE_ENVIRONMENT Development'
+          - task: AzureRmWebAppDeployment@4
+            displayName: Deploy the CI artifact to Dev
+            inputs:
+              ConnectionType: 'AzureRM'
+              azureSubscription: '$(devServiceConnection)'
+              appType: 'webAppLinux'
+              WebAppName: '$(devWebAppName)'
+              packageForLinux: '$(Pipeline.Workspace)/eshoponweb-ci/Website/Web.zip'
+              appSettings: '-ASPNETCORE_ENVIRONMENT Development'
+
+          - task: PowerShell@2
+            displayName: Verify Dev Web App and record response
+            inputs:
+              targetType: inline
+              script: |
+                $uri = '$(devUrl)'
+                $lastFailure = 'No response received.'
+                for ($attempt = 1; $attempt -le 12; $attempt++) {
+                  try {
+                    $response = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 30 -MaximumRedirection 5
+                    if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 400 -and $response.Content -match 'Microsoft\.eShopOnWeb') {
+                      Write-Host "Deployment verified: $uri returned HTTP $($response.StatusCode) and the Microsoft.eShopOnWeb page marker."
+                      exit 0
+                    }
+                    $lastFailure = "Unexpected HTTP status $($response.StatusCode) or application page marker missing."
+                  }
+                  catch {
+                    $lastFailure = $_.Exception.Message
+                  }
+                  if ($attempt -lt 12) { Start-Sleep -Seconds 10 }
+                }
+                throw "Dev deployment verification failed for $uri. $lastFailure"
 
 - stage: Test
   displayName: Deploy to Test
   dependsOn: Dev
   jobs:
-  - job: DeployTest
+  - deployment: DeployTest
     displayName: Deploy Test Web App
+    environment: eshoponweb-test
     pool:
       vmImage: windows-latest
-    steps:
-    - download: eshoponweb-ci
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - download: none
+          - download: eshoponweb-ci
+            artifact: Website
+          - download: eshoponweb-ci
+            artifact: Bicep
 
-    - task: AzureResourceManagerTemplateDeployment@3
-      displayName: Create Test Web App
-      inputs:
-        deploymentScope: 'Resource Group'
-        azureResourceManagerConnection: '$(testServiceConnection)'
-        subscriptionId: '$(testSubscriptionId)'
-        action: 'Create Or Update Resource Group'
-        resourceGroupName: '$(testResourceGroup)'
-        location: '$(location)'
-        templateLocation: 'Linked artifact'
-        csmFile: '$(Pipeline.Workspace)/eshoponweb-ci/Bicep/webapp.bicep'
-        overrideParameters: '-webAppName $(testWebAppName) -location $(location)'
-        deploymentMode: 'Incremental'
+          - task: AzureResourceManagerTemplateDeployment@3
+            displayName: Create Test Web App
+            inputs:
+              deploymentScope: 'Resource Group'
+              azureResourceManagerConnection: '$(testServiceConnection)'
+              subscriptionId: '$(testSubscriptionId)'
+              action: 'Create Or Update Resource Group'
+              resourceGroupName: '$(testResourceGroup)'
+              location: '$(location)'
+              templateLocation: 'Linked artifact'
+              csmFile: '$(Pipeline.Workspace)/eshoponweb-ci/Bicep/webapp.bicep'
+              overrideParameters: '-webAppName $(testWebAppName) -location $(location)'
+              deploymentMode: 'Incremental'
 
-    - task: AzureRmWebAppDeployment@4
-      displayName: Publish Website to Test
-      inputs:
-        ConnectionType: 'AzureRM'
-        azureSubscription: '$(testServiceConnection)'
-        appType: 'webAppLinux'
-        WebAppName: '$(testWebAppName)'
-        packageForLinux: '$(Pipeline.Workspace)/eshoponweb-ci/Website/Web.zip'
-        appSettings: '-ASPNETCORE_ENVIRONMENT Test'
+          - task: AzureRmWebAppDeployment@4
+            displayName: Deploy the CI artifact to Test
+            inputs:
+              ConnectionType: 'AzureRM'
+              azureSubscription: '$(testServiceConnection)'
+              appType: 'webAppLinux'
+              WebAppName: '$(testWebAppName)'
+              packageForLinux: '$(Pipeline.Workspace)/eshoponweb-ci/Website/Web.zip'
+              appSettings: '-ASPNETCORE_ENVIRONMENT Test'
+
+          - task: PowerShell@2
+            displayName: Verify Test Web App and record response
+            inputs:
+              targetType: inline
+              script: |
+                $uri = '$(testUrl)'
+                $lastFailure = 'No response received.'
+                for ($attempt = 1; $attempt -le 12; $attempt++) {
+                  try {
+                    $response = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 30 -MaximumRedirection 5
+                    if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 400 -and $response.Content -match 'Microsoft\.eShopOnWeb') {
+                      Write-Host "Deployment verified: $uri returned HTTP $($response.StatusCode) and the Microsoft.eShopOnWeb page marker."
+                      exit 0
+                    }
+                    $lastFailure = "Unexpected HTTP status $($response.StatusCode) or application page marker missing."
+                  }
+                  catch {
+                    $lastFailure = $_.Exception.Message
+                  }
+                  if ($attempt -lt 12) { Start-Sleep -Seconds 10 }
+                }
+                throw "Test deployment verification failed for $uri. $lastFailure"
 
 - stage: Prod
   displayName: Deploy to Prod
   dependsOn: Test
+  condition: and(succeeded(), eq(variables['resources.pipeline.eshoponweb-ci.sourceBranch'], 'refs/heads/main'))
   jobs:
-  - job: DeployProd
+  - deployment: DeployProd
     displayName: Deploy Prod Web App
+    environment: eshoponweb-prod
     pool:
       vmImage: windows-latest
-    steps:
-    - download: eshoponweb-ci
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - download: none
+          - download: eshoponweb-ci
+            artifact: Website
+          - download: eshoponweb-ci
+            artifact: Bicep
 
-    - task: AzureResourceManagerTemplateDeployment@3
-      displayName: Create Prod Web App
-      inputs:
-        deploymentScope: 'Resource Group'
-        azureResourceManagerConnection: '$(prodServiceConnection)'
-        subscriptionId: '$(prodSubscriptionId)'
-        action: 'Create Or Update Resource Group'
-        resourceGroupName: '$(prodResourceGroup)'
-        location: '$(location)'
-        templateLocation: 'Linked artifact'
-        csmFile: '$(Pipeline.Workspace)/eshoponweb-ci/Bicep/webapp.bicep'
-        overrideParameters: '-webAppName $(prodWebAppName) -location $(location)'
-        deploymentMode: 'Incremental'
+          - task: AzureResourceManagerTemplateDeployment@3
+            displayName: Create Prod Web App
+            inputs:
+              deploymentScope: 'Resource Group'
+              azureResourceManagerConnection: '$(prodServiceConnection)'
+              subscriptionId: '$(prodSubscriptionId)'
+              action: 'Create Or Update Resource Group'
+              resourceGroupName: '$(prodResourceGroup)'
+              location: '$(location)'
+              templateLocation: 'Linked artifact'
+              csmFile: '$(Pipeline.Workspace)/eshoponweb-ci/Bicep/webapp.bicep'
+              overrideParameters: '-webAppName $(prodWebAppName) -location $(location)'
+              deploymentMode: 'Incremental'
 
-    - task: AzureRmWebAppDeployment@4
-      displayName: Publish Website to Prod
-      inputs:
-        ConnectionType: 'AzureRM'
-        azureSubscription: '$(prodServiceConnection)'
-        appType: 'webAppLinux'
-        WebAppName: '$(prodWebAppName)'
-        packageForLinux: '$(Pipeline.Workspace)/eshoponweb-ci/Website/Web.zip'
-        appSettings: '-ASPNETCORE_ENVIRONMENT Production'
+          - task: AzureRmWebAppDeployment@4
+            displayName: Deploy the CI artifact to Prod
+            inputs:
+              ConnectionType: 'AzureRM'
+              azureSubscription: '$(prodServiceConnection)'
+              appType: 'webAppLinux'
+              WebAppName: '$(prodWebAppName)'
+              packageForLinux: '$(Pipeline.Workspace)/eshoponweb-ci/Website/Web.zip'
+              appSettings: '-ASPNETCORE_ENVIRONMENT Production'
+
+          - task: PowerShell@2
+            displayName: Verify Prod Web App and record response
+            inputs:
+              targetType: inline
+              script: |
+                $uri = '$(prodUrl)'
+                $lastFailure = 'No response received.'
+                for ($attempt = 1; $attempt -le 12; $attempt++) {
+                  try {
+                    $response = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 30 -MaximumRedirection 5
+                    if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 400 -and $response.Content -match 'Microsoft\.eShopOnWeb') {
+                      Write-Host "Deployment verified: $uri returned HTTP $($response.StatusCode) and the Microsoft.eShopOnWeb page marker."
+                      exit 0
+                    }
+                    $lastFailure = "Unexpected HTTP status $($response.StatusCode) or application page marker missing."
+                  }
+                  catch {
+                    $lastFailure = $_.Exception.Message
+                  }
+                  if ($attempt -lt 12) { Start-Sleep -Seconds 10 }
+                }
+                throw "Prod deployment verification failed for $uri. $lastFailure"
