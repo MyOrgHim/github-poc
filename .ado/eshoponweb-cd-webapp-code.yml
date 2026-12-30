@@ -57,12 +57,10 @@ stages:
                   throw "Could not list Web Apps in the configured Dev resource group '$env:RESOURCE_GROUP'."
                 }
                 if ([string]::Equals([string]$existingWebApp, $env:WEB_APP_NAME, [System.StringComparison]::OrdinalIgnoreCase)) {
-                  Write-Host "Existing Dev Web App '$env:WEB_APP_NAME' is in the configured resource group; Bicep provisioning will be skipped and the CI package will update it."
-                  Write-Host '##vso[task.setvariable variable=webAppExists]true'
+                  Write-Host "Existing Dev Web App '$env:WEB_APP_NAME' is in the configured resource group; Bicep will reconcile its App Service Plan to Free (F1)."
                 } else {
-                  Write-Host "Dev Web App '$env:WEB_APP_NAME' is not in the configured resource group; Bicep will create it."
+                  Write-Host "Dev Web App '$env:WEB_APP_NAME' is not in the configured resource group; Bicep will create it with a Free (F1) App Service Plan."
                   Write-Host "If Bicep reports that the website name already exists, it is claimed outside this subscription/resource-group target. Align the Dev variable group and service-connection scope with the intended app, or choose a unique webAppName."
-                  Write-Host '##vso[task.setvariable variable=webAppExists]false'
                 }
             env:
               SUBSCRIPTION_ID: $(subscriptionId)
@@ -70,8 +68,7 @@ stages:
               WEB_APP_NAME: $(webAppName)
 
           - task: AzureResourceManagerTemplateDeployment@3
-            displayName: Create Dev Web App if missing
-            condition: eq(variables['webAppExists'], 'false')
+            displayName: Create or update Dev Web App on Free plan
             inputs:
               deploymentScope: 'Resource Group'
               azureResourceManagerConnection: 'sc-eshoponweb-dev'
@@ -81,7 +78,7 @@ stages:
               location: '$(location)'
               templateLocation: 'Linked artifact'
               csmFile: '$(Pipeline.Workspace)/eshoponweb-ci/Bicep/webapp.bicep'
-              overrideParameters: '-webAppName $(webAppName) -location $(location)'
+              overrideParameters: '-webAppName $(webAppName) -location $(location) -sku F1'
               deploymentMode: 'Incremental'
 
           - task: AzureRmWebAppDeployment@4
@@ -164,12 +161,10 @@ stages:
                   throw "Could not list Web Apps in the configured Test resource group '$env:RESOURCE_GROUP'."
                 }
                 if ([string]::Equals([string]$existingWebApp, $env:WEB_APP_NAME, [System.StringComparison]::OrdinalIgnoreCase)) {
-                  Write-Host "Existing Test Web App '$env:WEB_APP_NAME' is in the configured resource group; Bicep provisioning will be skipped and the CI package will update it."
-                  Write-Host '##vso[task.setvariable variable=webAppExists]true'
+                  Write-Host "Existing Test Web App '$env:WEB_APP_NAME' is in the configured resource group; Bicep will reconcile its App Service Plan to Free (F1)."
                 } else {
-                  Write-Host "Test Web App '$env:WEB_APP_NAME' is not in the configured resource group; Bicep will create it."
+                  Write-Host "Test Web App '$env:WEB_APP_NAME' is not in the configured resource group; Bicep will create it with a Free (F1) App Service Plan."
                   Write-Host "If Bicep reports that the website name already exists, it is claimed outside this subscription/resource-group target. Align the Test variable group and service-connection scope with the intended app, or choose a unique webAppName."
-                  Write-Host '##vso[task.setvariable variable=webAppExists]false'
                 }
             env:
               SUBSCRIPTION_ID: $(subscriptionId)
@@ -177,8 +172,7 @@ stages:
               WEB_APP_NAME: $(webAppName)
 
           - task: AzureResourceManagerTemplateDeployment@3
-            displayName: Create Test Web App if missing
-            condition: eq(variables['webAppExists'], 'false')
+            displayName: Create or update Test Web App on Free plan
             inputs:
               deploymentScope: 'Resource Group'
               azureResourceManagerConnection: 'sc-eshoponweb-test'
@@ -188,7 +182,7 @@ stages:
               location: '$(location)'
               templateLocation: 'Linked artifact'
               csmFile: '$(Pipeline.Workspace)/eshoponweb-ci/Bicep/webapp.bicep'
-              overrideParameters: '-webAppName $(webAppName) -location $(location)'
+              overrideParameters: '-webAppName $(webAppName) -location $(location) -sku F1'
               deploymentMode: 'Incremental'
 
           - task: AzureRmWebAppDeployment@4
@@ -272,12 +266,10 @@ stages:
                   throw "Could not list Web Apps in the configured Prod resource group '$env:RESOURCE_GROUP'."
                 }
                 if ([string]::Equals([string]$existingWebApp, $env:WEB_APP_NAME, [System.StringComparison]::OrdinalIgnoreCase)) {
-                  Write-Host "Existing Prod Web App '$env:WEB_APP_NAME' is in the configured resource group; Bicep provisioning will be skipped and the CI package will update it."
-                  Write-Host '##vso[task.setvariable variable=webAppExists]true'
+                  Write-Host "Existing Prod Web App '$env:WEB_APP_NAME' is in the configured resource group; Bicep will reconcile its App Service Plan to Free (F1)."
                 } else {
-                  Write-Host "Prod Web App '$env:WEB_APP_NAME' is not in the configured resource group; Bicep will create it."
+                  Write-Host "Prod Web App '$env:WEB_APP_NAME' is not in the configured resource group; Bicep will create it with a Free (F1) App Service Plan."
                   Write-Host "If Bicep reports that the website name already exists, it is claimed outside this subscription/resource-group target. Align the Prod variable group and service-connection scope with the intended app, or choose a unique webAppName."
-                  Write-Host '##vso[task.setvariable variable=webAppExists]false'
                 }
             env:
               SUBSCRIPTION_ID: $(subscriptionId)
@@ -285,8 +277,7 @@ stages:
               WEB_APP_NAME: $(webAppName)
 
           - task: AzureResourceManagerTemplateDeployment@3
-            displayName: Create Prod Web App if missing
-            condition: eq(variables['webAppExists'], 'false')
+            displayName: Create or update Prod Web App on Free plan
             inputs:
               deploymentScope: 'Resource Group'
               azureResourceManagerConnection: 'sc-eshoponweb-prod'
@@ -296,7 +287,7 @@ stages:
               location: '$(location)'
               templateLocation: 'Linked artifact'
               csmFile: '$(Pipeline.Workspace)/eshoponweb-ci/Bicep/webapp.bicep'
-              overrideParameters: '-webAppName $(webAppName) -location $(location)'
+              overrideParameters: '-webAppName $(webAppName) -location $(location) -sku F1'
               deploymentMode: 'Incremental'
 
           - task: AzureRmWebAppDeployment@4

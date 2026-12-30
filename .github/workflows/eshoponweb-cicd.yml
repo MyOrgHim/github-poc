@@ -1,103 +1,355 @@
-name: eShopOnWeb Build and Test
+name: eShopOnWeb CI/CD
 
-#Triggers (uncomment line below to use it)
-#on: [push, workflow_dispatch]
+on:
+  push:
+    branches:
+      - main
+      - 'feature/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
 
-#Environment variables https://docs.github.com/en/actions/learn-github-actions/environment-variables
-env:
-  RESOURCE-GROUP: rg-eshoponweb-NAME
-  LOCATION: westeurope
-  TEMPLATE-FILE: infra/webapp.bicep
-  SUBSCRIPTION-ID: YOUR-SUBS-ID
-  WEBAPP-NAME: eshoponweb-webapp-NAME
+permissions:
+  contents: read
 
 jobs:
-  #Build, test and publish .net web project in repository
-  buildandtest:
+  build:
+    name: Build, test, and package
     runs-on: ubuntu-latest
     steps:
-      #checkout the repository
-      - uses: actions/checkout@v5
-      #prepare runner for desired .net version SDK
-      - name: Setup .NET
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up .NET 8
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: "8.0.x"
-          dotnet-quality: "preview"
-      #Build/Test/Publish the .net project
-      - name: Build with dotnet
-        run: dotnet build ./eShopOnWeb.sln --configuration Release
-      - name: Test with dotnet
-        run: dotnet test ./eShopOnWeb.sln --configuration Release
-      - name: dotnet publish
+          dotnet-version: 8.0.x
+
+      - name: Restore dependencies
+        run: dotnet restore ./eShopOnWeb.sln
+
+      - name: Build solution
+        run: dotnet build ./eShopOnWeb.sln --configuration Release --no-restore
+
+      - name: Run solution tests
+        run: dotnet test ./eShopOnWeb.sln --configuration Release --no-build --no-restore
+
+      - name: Publish Web application
+        run: dotnet publish ./src/Web/Web.csproj --configuration Release --no-build --no-restore --output ./published
+
+      - name: Package Web app and infrastructure template
         run: |
-          dotnet publish ./src/Web/Web.csproj -c Release -o ${{env.DOTNET_ROOT}}/myapp
-          cd ${{env.DOTNET_ROOT}}/myapp
-          zip -r ../app.zip .
-      # upload the published website code artifacts
-      - name: Upload artifact for deployment job
+          mkdir -p release/Website release/Bicep
+          (cd published && zip -qr ../release/Website/Web.zip . -x '*.pdb')
+          cp infra/webapp.bicep release/Bicep/webapp.bicep
+
+      - name: Upload immutable deployment artifact
         uses: actions/upload-artifact@v5
         with:
-          name: .net-app
-          path: ${{env.DOTNET_ROOT}}/app.zip
+          name: web-release
+          path: |
+            release/Website/Web.zip
+            release/Bicep/webapp.bicep
+          if-no-files-found: error
 
-      # upload the bicep template as artifacts for next job
-      - name: Upload artifact for deployment job
-        uses: actions/upload-artifact@v5
-        with:
-          name: bicep-template
-          path: ${{ env.TEMPLATE-FILE }}
-
-  # Use Bicep to deploy infrastructure + Publish webapp
-  deploy:
+  deploy-dev:
+    name: Deploy Dev
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
     runs-on: ubuntu-latest
-    needs: buildandtest
     environment:
-      name: "Development"
+      name: Dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
+      AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
+      AZURE_WEBAPP_URL: ${{ vars.AZURE_WEBAPP_URL }}
+      ASPNETCORE_ENVIRONMENT: ${{ vars.ASPNETCORE_ENVIRONMENT }}
     steps:
-      #Download the publish files created in previous job
-      - name: Download artifact from build job
+      - name: Download the CI artifact
         uses: actions/download-artifact@v6
         with:
-          name: .net-app
-          path: .net-app
+          name: web-release
+          path: release
 
-      #Download the bicep templates from previous job
-      - name: Download artifact from build job
+      - name: Validate Dev environment configuration
+        run: |
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_RESOURCE_GROUP AZURE_WEBAPP_NAME AZURE_LOCATION AZURE_WEBAPP_URL ASPNETCORE_ENVIRONMENT; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Dev environment variable $name is not configured."
+              exit 1
+            fi
+          done
+          [[ "$AZURE_WEBAPP_NAME" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::Invalid Dev Web App name."; exit 1; }
+          [[ "$AZURE_WEBAPP_URL" == https://* ]] || { echo "::error::Dev Web App URL must use HTTPS."; exit 1; }
+
+      - name: Sign in to Dev Azure with OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Provision or update Dev Web App on Free plan
+        run: |
+          connected_subscription="$(az account show --query id --output tsv)"
+          echo "Dev service-connection subscription: $connected_subscription"
+          echo "Dev configured subscription: $AZURE_SUBSCRIPTION_ID"
+          echo "Dev target resource group: $AZURE_RESOURCE_GROUP"
+          echo "Dev target Web App: $AZURE_WEBAPP_NAME"
+          [[ "${connected_subscription,,}" == "${AZURE_SUBSCRIPTION_ID,,}" ]] || { echo "::error::Dev subscription configuration does not match the authenticated subscription."; exit 1; }
+
+          existing_app="$(az webapp list --resource-group "$AZURE_RESOURCE_GROUP" --query "[?name=='$AZURE_WEBAPP_NAME'].name | [0]" --output tsv)"
+          if [[ "$existing_app" == "$AZURE_WEBAPP_NAME" ]]; then
+            echo "Existing Dev Web App found in its configured resource group; reconciling infrastructure to Free (F1)."
+          else
+            echo "Dev Web App not found in its configured resource group; creating it on Free (F1)."
+          fi
+
+          az deployment group create \
+            --name "eshop-dev-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --template-file release/Bicep/webapp.bicep \
+            --parameters "webAppName=$AZURE_WEBAPP_NAME" "location=$AZURE_LOCATION" sku=F1 \
+            --only-show-errors
+
+      - name: Set Dev app configuration
+        run: |
+          az webapp config appsettings set \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "$AZURE_WEBAPP_NAME" \
+            --settings "ASPNETCORE_ENVIRONMENT=$ASPNETCORE_ENVIRONMENT" UseOnlyInMemoryDatabase=true \
+            --output none
+
+      - name: Deploy the CI artifact to Dev
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.AZURE_WEBAPP_NAME }}
+          package: release/Website/Web.zip
+
+      - name: Verify Dev deployment
+        env:
+          EXPECTED_MARKER: Microsoft.eShopOnWeb
+        run: |
+          body="$(mktemp)"
+          trap 'rm -f "$body"' EXIT
+          for attempt in {1..12}; do
+            status="$(curl --silent --show-error --location --max-time 20 --output "$body" --write-out '%{http_code}' "$AZURE_WEBAPP_URL" || true)"
+            if [[ "$status" =~ ^2[0-9][0-9]$ ]] && grep -q "$EXPECTED_MARKER" "$body"; then
+              echo "Dev deployment verified: $AZURE_WEBAPP_URL returned HTTP $status and the expected application marker."
+              exit 0
+            fi
+            echo "Dev verification attempt $attempt returned HTTP ${status:-000}; retrying."
+            sleep 10
+          done
+          echo "::error::Dev deployment verification failed for $AZURE_WEBAPP_URL."
+          exit 1
+
+  deploy-test:
+    name: Deploy Test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs:
+      - build
+      - deploy-dev
+    runs-on: ubuntu-latest
+    environment:
+      name: Test
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
+      AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
+      AZURE_WEBAPP_URL: ${{ vars.AZURE_WEBAPP_URL }}
+      ASPNETCORE_ENVIRONMENT: ${{ vars.ASPNETCORE_ENVIRONMENT }}
+    steps:
+      - name: Download the same CI artifact
         uses: actions/download-artifact@v6
         with:
-          name: bicep-template
-          path: bicep-template
+          name: web-release
+          path: release
 
-      #Login in your azure subscription using a service principal (credentials stored as GitHub Secret in repo)
-      - name: Azure Login
-        uses: azure/login@v2
-        with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
+      - name: Validate Test environment configuration
+        run: |
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_RESOURCE_GROUP AZURE_WEBAPP_NAME AZURE_LOCATION AZURE_WEBAPP_URL ASPNETCORE_ENVIRONMENT; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Test environment variable $name is not configured."
+              exit 1
+            fi
+          done
+          [[ "$AZURE_WEBAPP_NAME" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::Invalid Test Web App name."; exit 1; }
+          [[ "$AZURE_WEBAPP_URL" == https://* ]] || { echo "::error::Test Web App URL must use HTTPS."; exit 1; }
 
-      # Deploy Azure WebApp using Bicep file
-      - name: deploy
-        uses: azure/arm-deploy@v2
+      - name: Sign in to Test Azure with OIDC
+        uses: azure/login@v3
         with:
-          subscriptionId: ${{ env.SUBSCRIPTION-ID }}
-          resourceGroupName: ${{ env.RESOURCE-GROUP }}
-          template: bicep-template/webapp.bicep
-          parameters: "webAppName=${{ env.WEBAPP-NAME }} location=${{ env.LOCATION }}"
-          failOnStdErr: false
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
 
-      # Publish website to Azure App Service (WebApp)
-      # Step disabled due to issue where the site sometimes can't be found: https://github.com/microsoft/pipelines-appservice-lib/issues/56. Instead deploy using CLI
-      - name: Publish Website to WebApp
-        if: false #Disable step due to comment above
-        uses: Azure/webapps-deploy@v3
-        with:
-          type: ZIP
-          app-name: ${{ env.WEBAPP-NAME  }}
-          package: .net-app/app.zip
+      - name: Provision or update Test Web App on Free plan
+        run: |
+          connected_subscription="$(az account show --query id --output tsv)"
+          echo "Test service-connection subscription: $connected_subscription"
+          echo "Test configured subscription: $AZURE_SUBSCRIPTION_ID"
+          echo "Test target resource group: $AZURE_RESOURCE_GROUP"
+          echo "Test target Web App: $AZURE_WEBAPP_NAME"
+          [[ "${connected_subscription,,}" == "${AZURE_SUBSCRIPTION_ID,,}" ]] || { echo "::error::Test subscription configuration does not match the authenticated subscription."; exit 1; }
 
-      # Publish website to Azure App Service using CLI (WebApp)
-      - name: Publish Website to WebApp
-        uses: Azure/cli@v2
+          existing_app="$(az webapp list --resource-group "$AZURE_RESOURCE_GROUP" --query "[?name=='$AZURE_WEBAPP_NAME'].name | [0]" --output tsv)"
+          if [[ "$existing_app" == "$AZURE_WEBAPP_NAME" ]]; then
+            echo "Existing Test Web App found in its configured resource group; reconciling infrastructure to Free (F1)."
+          else
+            echo "Test Web App not found in its configured resource group; creating it on Free (F1)."
+          fi
+
+          az deployment group create \
+            --name "eshop-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --template-file release/Bicep/webapp.bicep \
+            --parameters "webAppName=$AZURE_WEBAPP_NAME" "location=$AZURE_LOCATION" sku=F1 \
+            --only-show-errors
+
+      - name: Set Test app configuration
+        run: |
+          az webapp config appsettings set \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "$AZURE_WEBAPP_NAME" \
+            --settings "ASPNETCORE_ENVIRONMENT=$ASPNETCORE_ENVIRONMENT" UseOnlyInMemoryDatabase=true \
+            --output none
+
+      - name: Deploy the same CI artifact to Test
+        uses: azure/webapps-deploy@v3
         with:
-          inlineScript: |
-            az webapp deploy --name ${{ env.WEBAPP-NAME }} --resource-group ${{ env.RESOURCE-GROUP }} --src-path .net-app/app.zip --type zip
+          app-name: ${{ env.AZURE_WEBAPP_NAME }}
+          package: release/Website/Web.zip
+
+      - name: Verify Test deployment
+        env:
+          EXPECTED_MARKER: Microsoft.eShopOnWeb
+        run: |
+          body="$(mktemp)"
+          trap 'rm -f "$body"' EXIT
+          for attempt in {1..12}; do
+            status="$(curl --silent --show-error --location --max-time 20 --output "$body" --write-out '%{http_code}' "$AZURE_WEBAPP_URL" || true)"
+            if [[ "$status" =~ ^2[0-9][0-9]$ ]] && grep -q "$EXPECTED_MARKER" "$body"; then
+              echo "Test deployment verified: $AZURE_WEBAPP_URL returned HTTP $status and the expected application marker."
+              exit 0
+            fi
+            echo "Test verification attempt $attempt returned HTTP ${status:-000}; retrying."
+            sleep 10
+          done
+          echo "::error::Test deployment verification failed for $AZURE_WEBAPP_URL."
+          exit 1
+
+  deploy-prod:
+    name: Deploy Prod
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs:
+      - build
+      - deploy-test
+    runs-on: ubuntu-latest
+    environment:
+      name: Prod
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
+      AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
+      AZURE_WEBAPP_URL: ${{ vars.AZURE_WEBAPP_URL }}
+      ASPNETCORE_ENVIRONMENT: ${{ vars.ASPNETCORE_ENVIRONMENT }}
+    steps:
+      - name: Download the same CI artifact
+        uses: actions/download-artifact@v6
+        with:
+          name: web-release
+          path: release
+
+      - name: Validate Prod environment configuration
+        run: |
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_RESOURCE_GROUP AZURE_WEBAPP_NAME AZURE_LOCATION AZURE_WEBAPP_URL ASPNETCORE_ENVIRONMENT; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Prod environment variable $name is not configured."
+              exit 1
+            fi
+          done
+          [[ "$AZURE_WEBAPP_NAME" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::Invalid Prod Web App name."; exit 1; }
+          [[ "$AZURE_WEBAPP_URL" == https://* ]] || { echo "::error::Prod Web App URL must use HTTPS."; exit 1; }
+
+      - name: Sign in to Prod Azure with OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Provision or update Prod Web App on Free plan
+        run: |
+          connected_subscription="$(az account show --query id --output tsv)"
+          echo "Prod service-connection subscription: $connected_subscription"
+          echo "Prod configured subscription: $AZURE_SUBSCRIPTION_ID"
+          echo "Prod target resource group: $AZURE_RESOURCE_GROUP"
+          echo "Prod target Web App: $AZURE_WEBAPP_NAME"
+          [[ "${connected_subscription,,}" == "${AZURE_SUBSCRIPTION_ID,,}" ]] || { echo "::error::Prod subscription configuration does not match the authenticated subscription."; exit 1; }
+
+          existing_app="$(az webapp list --resource-group "$AZURE_RESOURCE_GROUP" --query "[?name=='$AZURE_WEBAPP_NAME'].name | [0]" --output tsv)"
+          if [[ "$existing_app" == "$AZURE_WEBAPP_NAME" ]]; then
+            echo "Existing Prod Web App found in its configured resource group; reconciling infrastructure to Free (F1)."
+          else
+            echo "Prod Web App not found in its configured resource group; creating it on Free (F1)."
+          fi
+
+          az deployment group create \
+            --name "eshop-prod-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --template-file release/Bicep/webapp.bicep \
+            --parameters "webAppName=$AZURE_WEBAPP_NAME" "location=$AZURE_LOCATION" sku=F1 \
+            --only-show-errors
+
+      - name: Set Prod app configuration
+        run: |
+          az webapp config appsettings set \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "$AZURE_WEBAPP_NAME" \
+            --settings "ASPNETCORE_ENVIRONMENT=$ASPNETCORE_ENVIRONMENT" UseOnlyInMemoryDatabase=true \
+            --output none
+
+      - name: Deploy the same CI artifact to Prod
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.AZURE_WEBAPP_NAME }}
+          package: release/Website/Web.zip
+
+      - name: Verify Prod deployment
+        env:
+          EXPECTED_MARKER: Microsoft.eShopOnWeb
+        run: |
+          body="$(mktemp)"
+          trap 'rm -f "$body"' EXIT
+          for attempt in {1..12}; do
+            status="$(curl --silent --show-error --location --max-time 20 --output "$body" --write-out '%{http_code}' "$AZURE_WEBAPP_URL" || true)"
+            if [[ "$status" =~ ^2[0-9][0-9]$ ]] && grep -q "$EXPECTED_MARKER" "$body"; then
+              echo "Prod deployment verified: $AZURE_WEBAPP_URL returned HTTP $status and the expected application marker."
+              exit 0
+            fi
+            echo "Prod verification attempt $attempt returned HTTP ${status:-000}; retrying."
+            sleep 10
+          done
+          echo "::error::Prod deployment verification failed for $AZURE_WEBAPP_URL."
+          exit 1
