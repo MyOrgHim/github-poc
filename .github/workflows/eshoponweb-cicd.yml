@@ -74,7 +74,7 @@ jobs:
       ASPNETCORE_ENVIRONMENT: ${{ vars.ASPNETCORE_ENVIRONMENT }}
     steps:
       - name: Download the CI artifact
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: web-release
           path: release
@@ -175,7 +175,7 @@ jobs:
       ASPNETCORE_ENVIRONMENT: ${{ vars.ASPNETCORE_ENVIRONMENT }}
     steps:
       - name: Download the same CI artifact
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: web-release
           path: release
@@ -276,7 +276,7 @@ jobs:
       ASPNETCORE_ENVIRONMENT: ${{ vars.ASPNETCORE_ENVIRONMENT }}
     steps:
       - name: Download the same CI artifact
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: web-release
           path: release
