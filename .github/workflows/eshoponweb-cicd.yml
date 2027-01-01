@@ -160,7 +160,7 @@ jobs:
       - deploy-dev
     runs-on: ubuntu-latest
     environment:
-      name: Test
+      name: test
     permissions:
       contents: read
       id-token: write
@@ -261,7 +261,7 @@ jobs:
       - deploy-test
     runs-on: ubuntu-latest
     environment:
-      name: Prod
+      name: prod
     permissions:
       contents: read
       id-token: write
